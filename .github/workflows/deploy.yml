@@ -123,7 +123,10 @@ jobs:
             echo "AWS_REGION=$AWS_REGION"
           } >> "$GITHUB_ENV"
       - name: tofu init
-        run: mise x -- tofu -chdir="$WD" init -input=false
+        run: |
+          args=(-input=false)
+          if [ -f "$WD/backend.hcl" ]; then args+=(-backend-config=backend.hcl); fi
+          mise x -- tofu -chdir="$WD" init "${args[@]}"
       - name: tofu plan
         run: mise x -- tofu -chdir="$WD" plan -input=false -out="$RUNNER_TEMP/tfplan"
       - name: tofu apply

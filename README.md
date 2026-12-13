@@ -19,6 +19,9 @@ action, pinned by commit SHA. Until the broker is live these workflows cannot mi
 - `bundles.json`: `{"<owner_id>": {"repo": "owner/policy-repo", "tag": "v...", "sha256": "<hex>"}}`
 - `image.json`: `{"image": "ghcr.io/owner/name", "digest": "sha256:<hex>", "tag": "v..."}`
 
+`tofu init` gets `-backend-config=backend.hcl` when that file exists in the working directory. OpenTofu
+reads `terraform.tfvars` there automatically, so it needs no flag.
+
 `scripts/check-pins.mjs` enforces the `uses:` rules: local paths, `leniva-ab/<repo>/...@main` or a
 40-hex SHA, and GitHub-owned actions by 40-hex SHA with a `# vX.Y.Z` comment.
 
