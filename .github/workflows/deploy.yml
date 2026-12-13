@@ -3,8 +3,9 @@
 # Waits for broker (the reader token) and, for a private caller, waits for Enterprise.
 #
 # Caller files in <working-directory>:
-#   bundles.json  {"<owner_id>": {"repo": "owner/policy-repo", "tag": "v...", "sha256": "<hex>"}}
+#   bundles.json  {"<owner_id>": {"repo": "owner/policy-repo", "tag": "policy-<sha>", "sha256": "<hex>"}}
 #   image.json    {"image": "ghcr.io/owner/ibroker", "digest": "sha256:<hex>", "tag": "v..."}
+# Writes each verified bundle to <working-directory>/policy-bundles/<owner_id>.tar.gz before tofu runs.
 # Caller variables: GCP_WORKLOAD_IDENTITY_PROVIDER and GCP_SERVICE_ACCOUNT, or AWS_ROLE_ARN and AWS_REGION.
 name: deploy
 
@@ -58,10 +59,16 @@ jobs:
         run: |
           mise trust
           mise install
+      - id: policy-repos
+        name: List the policy repositories to read
+        run: |
+          repos="$(jq -er '[.[].repo | split("/")[1]] | unique | if length == 0 then error("bundles.json pins no bundle") else join(",") end' "$WD/bundles.json")"
+          echo "repositories=$repos" >> "$GITHUB_OUTPUT"
       - id: ibroker
         uses: leniva-ab/identity-broker/action@a888dbfd05d661dca4717e9e3342e2a1d11ba072 # v0.1.0-alpha.1
         with:
           role: reader
+          repositories: ${{ steps.policy-repos.outputs.repositories }}
           permissions: '{"contents":"read"}'
       - name: Verify the policy bundles and the image
         env:
@@ -79,6 +86,8 @@ jobs:
             echo "$want  $file" | sha256sum --check --strict
             gh attestation verify "$file" --repo "$repo" --signer-workflow "$repo/.github/workflows/release.yml" \
               --source-ref refs/heads/main --deny-self-hosted-runners
+            mkdir -p policy-bundles
+            cp "$file" "policy-bundles/$id.tar.gz"
           done
           image="$(jq -er '.image // empty' image.json)"
           digest="$(jq -er '.digest // empty' image.json)"

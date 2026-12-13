@@ -20,7 +20,7 @@ jobs:
       id-token: write
       contents: read
     outputs:
-      empty_repositories: ${{ steps.empty.outputs.empty_repositories }}
+      empty_repositories: ${{ steps.empty.outputs.empty_repositories || '[]' }}
     env:
       MISE_VERSION: v2026.12.7
       MISE_SHA256: 76af7c63ab8c198f9a3e071839b6b3d1b68697d39e99b9af7d3b3c103abefc1d
@@ -58,17 +58,33 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ steps.admin.outputs.token }}
         run: mise x -- tofu -chdir="$WD" apply -input=false "$RUNNER_TEMP/tfplan"
+      - id: templated
+        name: List repositories with templates
+        run: |
+          entries="$(yq -o=json -I=0 '(.repositories // .)[] | select((.templates // []) | length > 0)' "$WD/repositories.yaml")"
+          names="$(jq -rs 'map(.name) | join(",")' <<<"$entries")"
+          {
+            echo "names=$names"
+            echo "entries<<ENTRIES_EOF"
+            echo "$entries"
+            echo "ENTRIES_EOF"
+          } >> "$GITHUB_OUTPUT"
+      # The token must cover the probed repositories: a token without them gets 404, not the 409 of an empty repo.
       - id: reader
+        if: steps.templated.outputs.names != ''
         uses: leniva-ab/identity-broker/action@a888dbfd05d661dca4717e9e3342e2a1d11ba072 # v0.1.0-alpha.1
         with:
           role: reader
+          repositories: ${{ steps.templated.outputs.names }}
           permissions: '{"contents":"read","metadata":"read"}'
       - id: empty
         name: List repositories with no commits
+        if: steps.templated.outputs.names != ''
         env:
           GH_TOKEN: ${{ steps.reader.outputs.token }}
+          ENTRIES: ${{ steps.templated.outputs.entries }}
         run: |
-          entries="$(yq -o=json -I=0 '(.repositories // .)[] | select((.templates // []) | length > 0)' "$WD/repositories.yaml")"
+          entries="$ENTRIES"
           out="[]"
           while IFS= read -r entry; do
             [ -n "$entry" ] || continue

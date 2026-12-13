@@ -1,0 +1,40 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const read = (name) => readFileSync(new URL(`../.github/workflows/${name}`, import.meta.url), "utf8");
+
+// The step blocks of one job, keyed by step id, as raw text.
+function steps(text) {
+  const out = {};
+  for (const block of text.split(/\n(?=      - )/)) {
+    const id = block.match(/^      - id: (\S+)/m)?.[1];
+    if (id) out[id] = block;
+  }
+  return out;
+}
+
+test("deploy reader token covers the policy repositories from bundles.json", () => {
+  const s = steps(read("deploy.yml"));
+  assert.match(s["policy-repos"], /\.repo \| split\("\/"\)\[1\]/);
+  assert.match(s.ibroker, /role: reader/);
+  assert.match(s.ibroker, /repositories: \$\{\{ steps\.policy-repos\.outputs\.repositories \}\}/);
+});
+
+test("deploy writes each verified bundle where the OpenTofu root reads it", () => {
+  const text = read("deploy.yml");
+  const verify = text.slice(text.indexOf("Verify the policy bundles"), text.indexOf("Authenticate to GCP"));
+  const check = verify.indexOf("sha256sum --check");
+  const attest = verify.indexOf("gh attestation verify \"$file\"");
+  const copy = verify.indexOf('cp "$file" "policy-bundles/$id.tar.gz"');
+  assert.ok(check > 0 && attest > check && copy > attest, "copy only after the sha256 and attestation checks");
+  assert.ok(text.indexOf("policy-bundles/") < text.indexOf("tofu plan"));
+});
+
+test("org-config-apply probes templated repositories with a token scoped to them", () => {
+  const s = steps(read("org-config-apply.yml"));
+  assert.match(s.reader, /role: reader/);
+  assert.match(s.reader, /repositories: \$\{\{ steps\.templated\.outputs\.names \}\}/);
+  assert.match(s.empty, /GH_TOKEN: \$\{\{ steps\.reader\.outputs\.token \}\}/);
+  assert.match(s.empty, /exit 1/);
+});

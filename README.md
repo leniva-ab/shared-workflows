@@ -9,20 +9,31 @@ action, pinned by commit SHA. Until the broker is live these workflows cannot mi
 |---|---|
 | `release-tag.yml` | Validates the version, tags the caller's commit and creates the release (role `release`). |
 | `pr-policy.yml` | Checks the PR title and commits (`scripts/pr-policy.mjs`) and posts the `pr-policy` check run (role `governance`). Dependabot and Renovate commits are exempt from sign-off, by bot user ID. |
-| `report.yml` | Writes the caller's `contract-results.json` to the `status` branch of `platform-manifest` (role `reporter`). |
+| `report.yml` | Writes the caller's `contract-results.json` to the `status` branch of `platform-manifest` (role `reporter`). The caller grants `id-token: write` and `actions: read`. |
 | `deploy.yml` | Verifies policy bundle and image attestations, authenticates to GCP or AWS with GitHub OIDC, then runs OpenTofu. |
 | `org-config-apply.yml` | Applies `org-config`, then seeds repositories that have no commits through `repo-templates`. |
 | `workflow-lint.yml` | Runs actionlint and the pin check on the caller's workflows. |
 
 `deploy.yml` reads two files from its working directory:
 
-- `bundles.json`: `{"<owner_id>": {"repo": "owner/policy-repo", "tag": "v...", "sha256": "<hex>"}}`
+- `bundles.json`: `{"<owner_id>": {"repo": "owner/policy-repo", "tag": "policy-<sha>", "sha256": "<hex>"}}`
 - `image.json`: `{"image": "ghcr.io/owner/name", "digest": "sha256:<hex>", "tag": "v..."}`
+
+The `reader` token is scoped to the policy repositories named in `bundles.json`, so the `leniva-ab-reader`
+App must be installed on them. After each bundle passes its sha256 and attestation checks, `deploy.yml`
+copies it to `policy-bundles/<owner_id>.tar.gz` in the working directory. The OpenTofu root passes that file
+to the broker module (`bundles`) and fails `plan` when it is missing or does not match the pin; see the
+identity-broker-deploy README.
 
 `tofu init` gets `-backend-config=backend.hcl` when that file exists in the working directory. OpenTofu
 reads `terraform.tfvars` there automatically, so it needs no flag.
 
-`scripts/check-pins.mjs` enforces the `uses:` rules: local paths, `leniva-ab/<repo>/...@main` or a
-40-hex SHA, and GitHub-owned actions by 40-hex SHA with a `# vX.Y.Z` comment.
+`org-config-apply.yml` probes each `repositories.yaml` entry with `templates` for commits after `tofu apply`,
+with a `reader` token scoped to those entries. A repository the token does not cover answers 404, which fails
+the run, so the `leniva-ab-reader` App must be installed on all repositories, new ones included.
+
+`scripts/check-pins.mjs` enforces the `uses:` rules: local paths, reusable workflows as
+`leniva-ab/<repo>/.github/workflows/...@main`, any other `leniva-ab/<repo>/...` by a 40-hex SHA, and
+GitHub-owned actions by 40-hex SHA with a `# vX.Y.Z` comment.
 
 Development: `mise install`, then `mise x -- make lint test`.

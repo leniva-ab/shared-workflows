@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 const SHA = "[0-9a-f]{40}";
 const ALLOWED = [
   /^\.\/\S*$/,
-  new RegExp(`^leniva-ab/[\\w.-]+/\\S+@(main|${SHA})(\\s+#\\s.*)?$`),
+  /^leniva-ab\/[\w.-]+\/\.github\/workflows\/\S+@main$/,
+  new RegExp(`^leniva-ab/[\\w.-]+/\\S+@${SHA}(\\s+#\\s.*)?$`),
   new RegExp(`^(actions|github)/[\\w.-]+(/[\\w./-]+)?@${SHA}\\s+# v\\d+\\.\\d+\\.\\d+(-[0-9A-Za-z.-]+)?$`),
 ];
 

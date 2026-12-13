@@ -24,6 +24,7 @@ test("rejected forms", () => {
     `actions/checkout@${sha}`,
     `jdx/mise-action@${sha} # v4.2.3`,
     "leniva-ab/repo-templates/.github/workflows/seed.yml@v1",
+    "leniva-ab/identity-broker/action@main",
     "docker://alpine:3",
   ]) {
     assert.equal(checkUses(wf(u)).length, 1, u);
