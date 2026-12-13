@@ -1,0 +1,97 @@
+# Applies the org-config OpenTofu configuration, then seeds repositories that have no commits yet.
+# Waits for broker and, because org-config is private, waits for Enterprise.
+name: org-config-apply
+
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        description: Directory with the OpenTofu configuration and repositories.yaml.
+        type: string
+        default: .
+
+permissions: {}
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    environment: org-config
+    permissions:
+      id-token: write
+      contents: read
+    outputs:
+      empty_repositories: ${{ steps.empty.outputs.empty_repositories }}
+    env:
+      MISE_VERSION: v2026.12.7
+      MISE_SHA256: 76af7c63ab8c198f9a3e071839b6b3d1b68697d39e99b9af7d3b3c103abefc1d
+      WD: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install mise
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          curl -fsSL -o "$HOME/.local/bin/mise" "https://github.com/jdx/mise/releases/download/${MISE_VERSION}/mise-${MISE_VERSION}-linux-x64"
+          echo "${MISE_SHA256}  $HOME/.local/bin/mise" | sha256sum --check --strict
+          chmod +x "$HOME/.local/bin/mise"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Install pinned tools
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          mise trust
+          mise install
+      - id: admin
+        uses: leniva-ab/identity-broker/action@a888dbfd05d661dca4717e9e3342e2a1d11ba072 # v0.1.0-alpha.1
+        with:
+          role: org-admin
+          repositories: ${{ github.event.repository.name }}
+          permissions: '{"administration":"write"}'
+      - name: tofu plan
+        env:
+          GITHUB_TOKEN: ${{ steps.admin.outputs.token }}
+        run: |
+          mise x -- tofu -chdir="$WD" init -input=false
+          mise x -- tofu -chdir="$WD" plan -input=false -out="$RUNNER_TEMP/tfplan"
+      - name: tofu apply
+        env:
+          GITHUB_TOKEN: ${{ steps.admin.outputs.token }}
+        run: mise x -- tofu -chdir="$WD" apply -input=false "$RUNNER_TEMP/tfplan"
+      - id: reader
+        uses: leniva-ab/identity-broker/action@a888dbfd05d661dca4717e9e3342e2a1d11ba072 # v0.1.0-alpha.1
+        with:
+          role: reader
+          permissions: '{"contents":"read","metadata":"read"}'
+      - id: empty
+        name: List repositories with no commits
+        env:
+          GH_TOKEN: ${{ steps.reader.outputs.token }}
+        run: |
+          out="[]"
+          while IFS= read -r entry; do
+            name="$(jq -r .name <<<"$entry")"
+            templates="$(jq -r '.templates | join(",")' <<<"$entry")"
+            if err="$(gh api "repos/$GITHUB_REPOSITORY_OWNER/$name/commits?per_page=1" 2>&1 >/dev/null)"; then continue; fi
+            if [[ "$err" == *"HTTP 409"* ]]; then
+              out="$(jq -c --arg n "$name" --arg t "$templates" '. + [{name: $n, templates: $t}]' <<<"$out")"
+            else
+              echo "$name: $err" >&2
+              exit 1
+            fi
+          done < <(yq -o=json -I=0 '(.repositories // .)[] | select((.templates // []) | length > 0)' "$WD/repositories.yaml")
+          echo "empty_repositories=$out" >> "$GITHUB_OUTPUT"
+
+  seed:
+    needs: apply
+    if: needs.apply.outputs.empty_repositories != '[]'
+    strategy:
+      matrix:
+        include: ${{ fromJSON(needs.apply.outputs.empty_repositories) }}
+    permissions:
+      id-token: write
+      contents: read
+    uses: leniva-ab/repo-templates/.github/workflows/seed.yml@main
+    with:
+      repository: ${{ matrix.name }}
+      templates: ${{ matrix.templates }}

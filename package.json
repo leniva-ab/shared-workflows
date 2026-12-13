@@ -1,0 +1,5 @@
+{
+  "name": "shared-workflows",
+  "private": true,
+  "type": "module"
+}

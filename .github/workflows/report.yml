@@ -1,0 +1,50 @@
+# Publishes the caller's contract results to the status branch of platform-manifest.
+# Waits for broker: no token can be minted until the broker is live.
+name: report
+
+on:
+  workflow_call:
+    inputs:
+      results-artifact:
+        description: Name of the artifact holding contract-results.json.
+        type: string
+        default: contract-results
+
+permissions: {}
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      actions: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.results-artifact }}
+          path: results
+      - id: ibroker
+        uses: leniva-ab/identity-broker/action@a888dbfd05d661dca4717e9e3342e2a1d11ba072 # v0.1.0-alpha.1
+        with:
+          role: reporter
+          repositories: platform-manifest
+          permissions: '{"contents":"write"}'
+      - name: Write contract-results.json to the status branch
+        env:
+          GH_TOKEN: ${{ steps.ibroker.outputs.token }}
+          CALLER: ${{ github.event.repository.name }}
+        run: |
+          test -s results/contract-results.json
+          api="repos/leniva-ab/platform-manifest/contents/$CALLER/contract-results.json"
+          sha=""
+          if existing="$(gh api "$api?ref=status" --jq .sha 2>&1)"; then
+            sha="$existing"
+          elif [[ "$existing" != *"HTTP 404"* ]]; then
+            echo "$existing" >&2
+            exit 1
+          fi
+          # The contents API reads the branch from the request body, not from ?ref.
+          jq -n --arg msg "chore: contract results for $CALLER" --arg sha "$sha" \
+            --arg content "$(base64 -w0 results/contract-results.json)" \
+            '{message: $msg, content: $content, branch: "status"} + (if $sha == "" then {} else {sha: $sha} end)' |
+            gh api -X PUT "$api" --input - >/dev/null

@@ -1,0 +1,40 @@
+# Runs actionlint and the action pin check on the caller's workflows.
+name: workflow-lint
+
+on:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      ACTIONLINT_VERSION: 1.7.12
+      ACTIONLINT_CHECKSUMS_SHA256: 433028cf0ba3c42163ea1a668dedce30fcdbe84fe912b1a5e288c006eab8a4f5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: leniva-ab/shared-workflows
+          ref: main
+          path: .shared-workflows
+          persist-credentials: false
+      - name: Install actionlint
+        run: |
+          base="https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}"
+          tarball="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          checksums="actionlint_${ACTIONLINT_VERSION}_checksums.txt"
+          cd "$RUNNER_TEMP"
+          curl -fsSL -O "$base/$tarball" -O "$base/$checksums"
+          echo "${ACTIONLINT_CHECKSUMS_SHA256}  $checksums" | sha256sum --check --strict
+          grep " $tarball\$" "$checksums" | sha256sum --check --strict
+          tar -xzf "$tarball" actionlint
+      - name: actionlint
+        run: '"$RUNNER_TEMP/actionlint" .github/workflows/*.yml'
+      - name: Check action pins
+        run: node .shared-workflows/scripts/check-pins.mjs .github/workflows/*.yml

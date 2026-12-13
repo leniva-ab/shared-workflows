@@ -1,0 +1,44 @@
+# Checks the PR title and commits and reports the result as the check run "pr-policy".
+# Waits for broker: no token can be minted until the broker is live.
+name: pr-policy
+
+on:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  pr-policy:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: leniva-ab/shared-workflows
+          ref: main
+          path: .shared-workflows
+          persist-credentials: false
+      - id: ibroker
+        uses: leniva-ab/identity-broker/action@a888dbfd05d661dca4717e9e3342e2a1d11ba072 # v0.1.0-alpha.1
+        with:
+          role: governance
+          repositories: ${{ github.event.repository.name }}
+          permissions: '{"checks":"write","statuses":"write","contents":"read","pull_requests":"read"}'
+      - id: policy
+        name: Check the pull request
+        env:
+          GITHUB_TOKEN: ${{ steps.ibroker.outputs.token }}
+        run: node .shared-workflows/scripts/pr-policy.mjs
+      - name: Post the pr-policy check run
+        env:
+          GH_TOKEN: ${{ steps.ibroker.outputs.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          CONCLUSION: ${{ steps.policy.outputs.conclusion }}
+          SUMMARY: ${{ steps.policy.outputs.summary }}
+        run: |
+          jq -n --arg sha "$HEAD_SHA" --arg conclusion "$CONCLUSION" --arg summary "$SUMMARY" \
+            '{name: "pr-policy", head_sha: $sha, status: "completed", conclusion: $conclusion,
+              output: {title: "pr-policy", summary: $summary}}' |
+            gh api -X POST "repos/$GITHUB_REPOSITORY/check-runs" --input - >/dev/null

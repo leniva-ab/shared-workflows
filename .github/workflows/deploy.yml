@@ -1,0 +1,132 @@
+# Deploys one environment with OpenTofu after verifying attestations. Cloud trust is conditioned
+# on this workflow's job_workflow_ref (SPEC §9 layer 2).
+# Waits for broker (the reader token) and, for a private caller, waits for Enterprise.
+#
+# Caller files in <working-directory>:
+#   bundles.json  {"<owner_id>": {"repo": "owner/policy-repo", "tag": "v...", "sha256": "<hex>"}}
+#   image.json    {"image": "ghcr.io/owner/ibroker", "digest": "sha256:<hex>", "tag": "v..."}
+# Caller variables: GCP_WORKLOAD_IDENTITY_PROVIDER and GCP_SERVICE_ACCOUNT, or AWS_ROLE_ARN and AWS_REGION.
+name: deploy
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: GitHub environment the job runs in.
+        type: string
+        required: true
+      cloud:
+        description: Target cloud, gcp or aws.
+        type: string
+        required: true
+      working-directory:
+        description: Directory with the OpenTofu configuration, bundles.json and image.json.
+        type: string
+        default: .
+
+permissions: {}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      MISE_VERSION: v2026.12.7
+      MISE_SHA256: 76af7c63ab8c198f9a3e071839b6b3d1b68697d39e99b9af7d3b3c103abefc1d
+      WD: ${{ inputs.working-directory }}
+      CLOUD: ${{ inputs.cloud }}
+    steps:
+      - name: Validate the cloud input
+        run: |
+          case "$CLOUD" in gcp|aws) ;; *) echo "cloud must be gcp or aws, got: $CLOUD" >&2; exit 1 ;; esac
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install mise
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          curl -fsSL -o "$HOME/.local/bin/mise" "https://github.com/jdx/mise/releases/download/${MISE_VERSION}/mise-${MISE_VERSION}-linux-x64"
+          echo "${MISE_SHA256}  $HOME/.local/bin/mise" | sha256sum --check --strict
+          chmod +x "$HOME/.local/bin/mise"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Install pinned tools
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          mise trust
+          mise install
+      - id: ibroker
+        uses: leniva-ab/identity-broker/action@a888dbfd05d661dca4717e9e3342e2a1d11ba072 # v0.1.0-alpha.1
+        with:
+          role: reader
+          permissions: '{"contents":"read"}'
+      - name: Verify the policy bundles and the image
+        env:
+          GH_TOKEN: ${{ steps.ibroker.outputs.token }}
+        run: |
+          cd "$WD"
+          for id in $(jq -r 'keys[]' bundles.json); do
+            repo="$(jq -r --arg id "$id" '.[$id].repo' bundles.json)"
+            tag="$(jq -r --arg id "$id" '.[$id].tag' bundles.json)"
+            want="$(jq -r --arg id "$id" '.[$id].sha256' bundles.json)"
+            if [ -z "$tag" ] || [ -z "$want" ]; then echo "bundles.json entry $id has no tag or sha256" >&2; exit 1; fi
+            dir="$RUNNER_TEMP/bundle-$id"
+            mkdir -p "$dir"
+            gh release download "$tag" --repo "$repo" --pattern 'policy-bundle-*.tar.gz' --dir "$dir"
+            file="$(ls "$dir"/policy-bundle-*.tar.gz)"
+            echo "$want  $file" | sha256sum --check --strict
+            gh attestation verify "$file" --repo "$repo" --signer-workflow "$repo/.github/workflows/release.yml" \
+              --source-ref refs/heads/main --deny-self-hosted-runners
+          done
+          image="$(jq -r .image image.json)"
+          digest="$(jq -r .digest image.json)"
+          itag="$(jq -r .tag image.json)"
+          if [ -z "$digest" ] || [ -z "$itag" ]; then echo "image.json has no digest or tag" >&2; exit 1; fi
+          gh attestation verify "oci://$image@$digest" --repo leniva-ab/identity-broker \
+            --signer-workflow leniva-ab/identity-broker/.github/workflows/release.yml \
+            --source-ref "refs/tags/$itag" --deny-self-hosted-runners
+      - name: Authenticate to GCP
+        if: inputs.cloud == 'gcp'
+        env:
+          PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          SERVICE_ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT }}
+        run: |
+          audience="https://iam.googleapis.com/${PROVIDER#//iam.googleapis.com/}"
+          token="$(curl -fsSL -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$audience" | jq -r .value)"
+          echo "::add-mask::$token"
+          umask 077
+          printf '%s' "$token" > "$RUNNER_TEMP/oidc-token"
+          gcloud iam workload-identity-pools create-cred-config "$PROVIDER" --service-account="$SERVICE_ACCOUNT" \
+            --credential-source-file="$RUNNER_TEMP/oidc-token" --output-file="$RUNNER_TEMP/gcp-cred.json"
+          gcloud auth login --cred-file="$RUNNER_TEMP/gcp-cred.json"
+          echo "GOOGLE_APPLICATION_CREDENTIALS=$RUNNER_TEMP/gcp-cred.json" >> "$GITHUB_ENV"
+      - name: Authenticate to AWS
+        if: inputs.cloud == 'aws'
+        env:
+          ROLE_ARN: ${{ vars.AWS_ROLE_ARN }}
+          AWS_REGION: ${{ vars.AWS_REGION }}
+        run: |
+          token="$(curl -fsSL -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | jq -r .value)"
+          echo "::add-mask::$token"
+          umask 077
+          printf '%s' "$token" > "$RUNNER_TEMP/oidc-token"
+          creds="$(aws sts assume-role-with-web-identity --role-arn "$ROLE_ARN" --role-session-name "deploy-$GITHUB_RUN_ID" \
+            --web-identity-token "file://$RUNNER_TEMP/oidc-token" --duration-seconds 3600 --query Credentials --output json)"
+          for k in AccessKeyId SecretAccessKey SessionToken; do echo "::add-mask::$(jq -r ".$k" <<<"$creds")"; done
+          {
+            echo "AWS_ACCESS_KEY_ID=$(jq -r .AccessKeyId <<<"$creds")"
+            echo "AWS_SECRET_ACCESS_KEY=$(jq -r .SecretAccessKey <<<"$creds")"
+            echo "AWS_SESSION_TOKEN=$(jq -r .SessionToken <<<"$creds")"
+            echo "AWS_REGION=$AWS_REGION"
+          } >> "$GITHUB_ENV"
+      - name: tofu init
+        run: mise x -- tofu -chdir="$WD" init -input=false
+      - name: tofu plan
+        run: mise x -- tofu -chdir="$WD" plan -input=false -out="$RUNNER_TEMP/tfplan"
+      - name: tofu apply
+        run: mise x -- tofu -chdir="$WD" apply -input=false "$RUNNER_TEMP/tfplan"
