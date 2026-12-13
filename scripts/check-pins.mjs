@@ -9,11 +9,16 @@ const ALLOWED = [
 
 export function checkUses(text) {
   const problems = [];
+  const strip = (v) => v.replace(/^(["'])(.*)\1(\s+#.*)?$/, "$2$3");
   text.split("\n").forEach((line, i) => {
-    const m = /^\s*(?:-\s+)?uses:\s*(.*?)\s*$/.exec(line);
-    if (!m) return;
-    if (!ALLOWED.some((re) => re.test(m[1]))) {
-      problems.push(`line ${i + 1}: unpinned or disallowed uses: ${m[1]}`);
+    const found = [];
+    const block = /^\s*(?:-\s+)?uses:\s*(.*?)\s*$/.exec(line);
+    if (block) found.push(block[1]);
+    else for (const m of line.matchAll(/[{,]\s*uses:\s*([^,}]*)/g)) found.push(m[1].trim());
+    for (const value of found) {
+      if (!ALLOWED.some((re) => re.test(strip(value)))) {
+        problems.push(`line ${i + 1}: unpinned or disallowed uses: ${value}`);
+      }
     }
   });
   return problems;

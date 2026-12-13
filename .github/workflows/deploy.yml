@@ -69,10 +69,9 @@ jobs:
         run: |
           cd "$WD"
           for id in $(jq -r 'keys[]' bundles.json); do
-            repo="$(jq -r --arg id "$id" '.[$id].repo' bundles.json)"
-            tag="$(jq -r --arg id "$id" '.[$id].tag' bundles.json)"
-            want="$(jq -r --arg id "$id" '.[$id].sha256' bundles.json)"
-            if [ -z "$tag" ] || [ -z "$want" ]; then echo "bundles.json entry $id has no tag or sha256" >&2; exit 1; fi
+            repo="$(jq -er --arg id "$id" '.[$id].repo // empty' bundles.json)"
+            tag="$(jq -er --arg id "$id" '.[$id].tag // empty' bundles.json)"
+            want="$(jq -er --arg id "$id" '.[$id].sha256 // empty' bundles.json)"
             dir="$RUNNER_TEMP/bundle-$id"
             mkdir -p "$dir"
             gh release download "$tag" --repo "$repo" --pattern 'policy-bundle-*.tar.gz' --dir "$dir"
@@ -81,10 +80,9 @@ jobs:
             gh attestation verify "$file" --repo "$repo" --signer-workflow "$repo/.github/workflows/release.yml" \
               --source-ref refs/heads/main --deny-self-hosted-runners
           done
-          image="$(jq -r .image image.json)"
-          digest="$(jq -r .digest image.json)"
-          itag="$(jq -r .tag image.json)"
-          if [ -z "$digest" ] || [ -z "$itag" ]; then echo "image.json has no digest or tag" >&2; exit 1; fi
+          image="$(jq -er '.image // empty' image.json)"
+          digest="$(jq -er '.digest // empty' image.json)"
+          itag="$(jq -er '.tag // empty' image.json)"
           gh attestation verify "oci://$image@$digest" --repo leniva-ab/identity-broker \
             --signer-workflow leniva-ab/identity-broker/.github/workflows/release.yml \
             --source-ref "refs/tags/$itag" --deny-self-hosted-runners

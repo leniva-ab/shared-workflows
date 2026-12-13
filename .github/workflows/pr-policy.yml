@@ -20,12 +20,17 @@ jobs:
           ref: main
           path: .shared-workflows
           persist-credentials: false
+      - id: node
+        run: echo "version=$(sed -n 's/^node = "\(.*\)"/\1/p' .shared-workflows/mise.toml)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ steps.node.outputs.version }}
       - id: ibroker
         uses: leniva-ab/identity-broker/action@a888dbfd05d661dca4717e9e3342e2a1d11ba072 # v0.1.0-alpha.1
         with:
           role: governance
           repositories: ${{ github.event.repository.name }}
-          permissions: '{"checks":"write","statuses":"write","contents":"read","pull_requests":"read"}'
+          permissions: '{"checks":"write","contents":"read","pull_requests":"read"}'
       - id: policy
         name: Check the pull request
         env:

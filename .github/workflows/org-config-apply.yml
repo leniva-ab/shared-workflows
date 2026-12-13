@@ -68,8 +68,10 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.reader.outputs.token }}
         run: |
+          entries="$(yq -o=json -I=0 '(.repositories // .)[] | select((.templates // []) | length > 0)' "$WD/repositories.yaml")"
           out="[]"
           while IFS= read -r entry; do
+            [ -n "$entry" ] || continue
             name="$(jq -r .name <<<"$entry")"
             templates="$(jq -r '.templates | join(",")' <<<"$entry")"
             if err="$(gh api "repos/$GITHUB_REPOSITORY_OWNER/$name/commits?per_page=1" 2>&1 >/dev/null)"; then continue; fi
@@ -79,7 +81,7 @@ jobs:
               echo "$name: $err" >&2
               exit 1
             fi
-          done < <(yq -o=json -I=0 '(.repositories // .)[] | select((.templates // []) | length > 0)' "$WD/repositories.yaml")
+          done <<<"$entries"
           echo "empty_repositories=$out" >> "$GITHUB_OUTPUT"
 
   seed:

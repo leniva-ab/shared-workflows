@@ -47,7 +47,7 @@ test("an AI Co-Authored-By trailer fails", () => {
 });
 
 test("a Generated with line fails", () => {
-  const r = checkPR({ title: "feat: x", commits: [`${signed()}\n\nGenerated with a tool`] });
+  const r = checkPR({ title: "feat: x", commits: [`${signed()}\n\n🤖 Generated with [Claude Code](https://x.invalid)`] });
   assert.equal(r.ok, false);
 });
 
@@ -58,11 +58,38 @@ test("a human Co-Authored-By trailer passes", () => {
 
 test("allowlisted bot authors are exempt from sign-off only", () => {
   const unsigned = [{ message: "build(deps): bump x", authorId: 49699333 }];
-  assert.equal(checkPR({ title: "build(deps): bump x", commits: unsigned }).ok, true);
+  assert.equal(checkPR({ title: "build(deps): bump x", commits: unsigned, openerId: 49699333 }).ok, true);
   const renovate = [{ message: "chore(deps): bump y", authorId: 29139614 }];
-  assert.equal(checkPR({ title: "chore(deps): bump y", commits: renovate }).ok, true);
+  assert.equal(checkPR({ title: "chore(deps): bump y", commits: renovate, openerId: 29139614 }).ok, true);
   const human = [{ message: "fix: y", authorId: 1 }];
-  assert.equal(checkPR({ title: "fix: y", commits: human }).ok, false);
+  assert.equal(checkPR({ title: "fix: y", commits: human, openerId: 49699333 }).ok, false);
   const botAi = [{ message: "fix: y\n\nCo-Authored-By: Claude <a@b.c>", authorId: 49699333 }];
-  assert.equal(checkPR({ title: "fix: y", commits: botAi }).ok, false);
+  assert.equal(checkPR({ title: "fix: y", commits: botAi, openerId: 49699333 }).ok, false);
+});
+
+test("a forged bot author on a human-opened PR still needs sign-off", () => {
+  const forged = [{ message: "fix: y", authorId: 49699333 }];
+  const r = checkPR({ title: "fix: y", commits: forged, openerId: 1 });
+  assert.equal(r.ok, false);
+  assert.match(r.problems.join("\n"), /Signed-off-by/);
+});
+
+test("a commit count mismatch fails", () => {
+  const r = checkPR({ title: "feat: x", commits: [signed()], commitCount: 251 });
+  assert.equal(r.ok, false);
+  assert.match(r.problems.join("\n"), /capped/);
+  assert.equal(checkPR({ title: "feat: x", commits: [signed()], commitCount: 1 }).ok, true);
+});
+
+test("Code generated with protoc is not an AI footer", () => {
+  const msg = `${signed()}\n\nCode generated with protoc.\nGenerated with care.`;
+  assert.equal(checkPR({ title: "feat: x", commits: [msg] }).ok, true);
+});
+
+test("AI trailers and footers in the PR body fail", () => {
+  for (const body of ["Co-Authored-By: Claude <a@b.c>", "🤖 Generated with [Claude Code](https://x.invalid)"]) {
+    const r = checkPR({ title: "feat: x", body, commits: [signed()] });
+    assert.equal(r.ok, false, body);
+    assert.match(r.problems.join("\n"), /PR body/);
+  }
 });

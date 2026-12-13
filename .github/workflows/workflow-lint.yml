@@ -24,6 +24,11 @@ jobs:
           ref: main
           path: .shared-workflows
           persist-credentials: false
+      - id: node
+        run: echo "version=$(sed -n 's/^node = "\(.*\)"/\1/p' .shared-workflows/mise.toml)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ steps.node.outputs.version }}
       - name: Install actionlint
         run: |
           base="https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}"
@@ -35,6 +40,12 @@ jobs:
           grep " $tarball\$" "$checksums" | sha256sum --check --strict
           tar -xzf "$tarball" actionlint
       - name: actionlint
-        run: '"$RUNNER_TEMP/actionlint" .github/workflows/*.yml'
+        run: |
+          mapfile -t files < <(find .github/workflows -maxdepth 1 -type f \( -name '*.yml' -o -name '*.yaml' \))
+          [ "${#files[@]}" -eq 0 ] || "$RUNNER_TEMP/actionlint" "${files[@]}"
       - name: Check action pins
-        run: node .shared-workflows/scripts/check-pins.mjs .github/workflows/*.yml
+        run: |
+          { find .github -type f \( -name '*.yml' -o -name '*.yaml' \)
+            find . \( -path ./.shared-workflows -o -path ./.git -o -path ./node_modules \) -prune -o \
+              -type f \( -name action.yml -o -name action.yaml \) -print; } | sort -u > "$RUNNER_TEMP/pin-files"
+          xargs -r node .shared-workflows/scripts/check-pins.mjs < "$RUNNER_TEMP/pin-files"

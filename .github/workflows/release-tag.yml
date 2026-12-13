@@ -25,6 +25,11 @@ jobs:
           ref: main
           path: .shared-workflows
           persist-credentials: false
+      - id: node
+        run: echo "version=$(sed -n 's/^node = "\(.*\)"/\1/p' .shared-workflows/mise.toml)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ steps.node.outputs.version }}
       - name: Validate the version
         env:
           VERSION: ${{ inputs.version }}
