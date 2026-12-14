@@ -2,6 +2,17 @@ import { readFileSync } from "node:fs";
 
 const CONCLUSIONS = new Set(["success", "failure", "cancelled", "skipped"]);
 
+// workflow_ref is "<owner>/<repo>/<path>@<ref>"; the path is the caller workflow file.
+export function workflowPath(ref, repository) {
+  const prefix = `${repository}/`;
+  if (typeof ref !== "string" || !ref.startsWith(prefix) || !ref.includes("@", prefix.length)) {
+    throw new Error(`workflow_ref must be ${prefix}<path>@<ref>: ${JSON.stringify(ref)}`);
+  }
+  return ref.slice(prefix.length, ref.indexOf("@", prefix.length));
+}
+
+const validPath = (p) => typeof p === "string" && /^\.github\/workflows\/[^/\s]+\.ya?ml$/.test(p);
+
 export function merge(existing, entry) {
   if (!CONCLUSIONS.has(entry.conclusion)) {
     throw new Error(`conclusion must be one of ${[...CONCLUSIONS].join(", ")}: ${JSON.stringify(entry.conclusion)}`);
@@ -14,6 +25,9 @@ export function merge(existing, entry) {
   }
   if (typeof entry.workflow !== "string" || entry.workflow === "" || ["__proto__", "constructor", "prototype"].includes(entry.workflow)) {
     throw new Error(`workflow must be a usable name: ${JSON.stringify(entry.workflow)}`);
+  }
+  if (!validPath(entry.path)) {
+    throw new Error(`path must be .github/workflows/<name>.yml or .yaml: ${JSON.stringify(entry.path)}`);
   }
   const { workflow, ...run } = entry;
   const workflows = { ...(existing?.workflows ?? {}) };
@@ -30,15 +44,17 @@ if (process.argv[1] === new URL(import.meta.url).pathname) {
   const env = process.env;
   const file = process.argv[2];
   const existing = file && file !== "-" ? JSON.parse(readFileSync(file, "utf8")) : null;
-  const entry = {
+  let entry;
+  try {
+    entry = {
     workflow: env.RUN_WORKFLOW,
     conclusion: env.RUN_CONCLUSION,
+    path: workflowPath(env.RUN_WORKFLOW_REF, env.RUN_REPOSITORY),
     sha: env.RUN_SHA,
     run_id: Number(env.RUN_ID),
     run_started_at: env.RUN_STARTED_AT,
     url: env.RUN_URL,
-  };
-  try {
+    };
     process.stdout.write(`${JSON.stringify(merge(existing, entry))}\n`);
   } catch (err) {
     console.error(err.message);

@@ -31,7 +31,7 @@ case "$*" in
 esac
 `;
 
-function run({ gets, puts }) {
+function run({ gets, puts, ref = "o/r/.github/workflows/ci.yml@refs/heads/main" }) {
   const dir = mkdtempSync(join(tmpdir(), "report-runs-"));
   gets.forEach((g, i) => writeFileSync(join(dir, `get.${i + 1}`), typeof g === "string" ? g : JSON.stringify(g)));
   puts.forEach((p, i) => writeFileSync(join(dir, `put.${i + 1}`), p));
@@ -45,13 +45,24 @@ function run({ gets, puts }) {
       PATH: `${dir}:${process.env.PATH}`,
       FAKE_DIR: dir,
       OWNER: "o", CALLER: "r", GITHUB_REPOSITORY: "o/r", RUN_API_TOKEN: "t",
-      RUN_WORKFLOW: "ci", RUN_CONCLUSION: "success", RUN_SHA: SHA_A, RUN_ID: "2", RUN_URL: "u2",
+      RUN_WORKFLOW: "ci", RUN_WORKFLOW_REF: ref, RUN_REPOSITORY: "o/r", RUN_CONCLUSION: "success", RUN_SHA: SHA_A, RUN_ID: "2", RUN_URL: "u2",
     },
   });
   const putBody = (n) => (existsSync(join(dir, `put.${n}.body`)) ? JSON.parse(readFileSync(join(dir, `put.${n}.body`), "utf8")) : null);
   const merged = (n) => JSON.parse(Buffer.from(putBody(n).content, "base64").toString());
   return { r, putBody, merged, puts: Number(existsSync(join(dir, "puts")) ? readFileSync(join(dir, "puts"), "utf8") : 0) };
 }
+
+test("the entry records the caller workflow file path", () => {
+  const out = run({ gets: ["HTTP 404"], puts: [""] });
+  assert.equal(out.merged(1).workflows.ci.path, ".github/workflows/ci.yml");
+});
+
+test("a workflow_ref outside .github/workflows fails the step", () => {
+  const out = run({ gets: ["HTTP 404"], puts: [""], ref: "o/r/ci.yml@refs/heads/main" });
+  assert.notEqual(out.r.status, 0);
+  assert.equal(out.puts, 0);
+});
 
 test("a first create writes branch status without a sha", () => {
   const out = run({ gets: ["HTTP 404"], puts: [""] });

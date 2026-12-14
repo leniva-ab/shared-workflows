@@ -138,3 +138,9 @@ test("deploy validates the cloud input before it marks the deploy as started", (
   const mark = s.started.indexOf('echo "started=true"');
   assert.ok(check > 0 && mark > check, "started=true only after the validation");
 });
+
+test("report records the caller workflow file path from workflow_ref", () => {
+  const text = read("report.yml");
+  assert.match(text, /RUN_WORKFLOW_REF: \$\{\{ github\.workflow_ref \}\}/);
+  assert.match(text, /RUN_REPOSITORY: \$\{\{ github\.repository \}\}/);
+});

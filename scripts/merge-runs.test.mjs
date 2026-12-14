@@ -1,9 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { merge } from "./merge-runs.mjs";
+import { merge, workflowPath } from "./merge-runs.mjs";
 
 const entry = (over = {}) => ({
   workflow: "ci",
+  path: ".github/workflows/ci.yml",
   conclusion: "success",
   sha: "a".repeat(40),
   run_id: 2,
@@ -17,6 +18,7 @@ test("merge adds a new workflow", () => {
   assert.deepEqual(Object.keys(out.workflows).sort(), ["ci", "deploy"]);
   assert.deepEqual(out.workflows.ci, {
     conclusion: "success",
+    path: ".github/workflows/ci.yml",
     sha: "a".repeat(40),
     run_id: 2,
     run_started_at: "2026-12-14T10:00:00Z",
@@ -60,4 +62,18 @@ test("merge rejects an empty or reserved workflow name", () => {
   for (const workflow of [undefined, "", "__proto__", "constructor", "prototype"]) {
     assert.throws(() => merge(null, entry({ workflow })), /workflow/);
   }
+});
+
+test("merge rejects a path outside .github/workflows or without a yml extension", () => {
+  for (const path of [undefined, "", "ci.yml", ".github/workflows/ci.txt", ".github/workflows/a/b.yml", "../.github/workflows/ci.yml"]) {
+    assert.throws(() => merge(null, entry({ path })), /path/);
+  }
+  assert.equal(merge(null, entry({ path: ".github/workflows/ci.yaml" })).workflows.ci.path, ".github/workflows/ci.yaml");
+});
+
+test("workflowPath strips the repository prefix and the ref suffix", () => {
+  assert.equal(workflowPath("o/r/.github/workflows/ci.yml@refs/heads/a@b", "o/r"), ".github/workflows/ci.yml");
+  assert.equal(workflowPath("o/r/.github/workflows/ci.yml@refs/heads/main", "o/r"), ".github/workflows/ci.yml");
+  assert.throws(() => workflowPath("x/y/.github/workflows/ci.yml@main", "o/r"), /workflow_ref/);
+  assert.throws(() => workflowPath("o/r/.github/workflows/ci.yml", "o/r"), /workflow_ref/);
 });
