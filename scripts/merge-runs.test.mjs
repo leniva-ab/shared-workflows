@@ -55,3 +55,9 @@ test("merge does not mutate its input", () => {
   merge(existing, entry());
   assert.deepEqual(existing, { workflows: {} });
 });
+
+test("merge rejects an empty or reserved workflow name", () => {
+  for (const workflow of [undefined, "", "__proto__", "constructor", "prototype"]) {
+    assert.throws(() => merge(null, entry({ workflow })), /workflow/);
+  }
+});

@@ -75,3 +75,13 @@ test("report records the last run per workflow on the status branch for the inpu
   assert.match(text, /persist-credentials: false/);
   assert.doesNotMatch(text, /schedule:/);
 });
+
+test("report writes runs.json for a caller without a results artifact", () => {
+  const text = read("report.yml");
+  assert.match(text, /- id: artifact\n[^]*continue-on-error: true\n[^]*actions\/download-artifact/);
+  assert.match(text, /Write contract-results\.json[^]*if: steps\.artifact\.outcome == 'success'/);
+  const step = text.slice(text.indexOf("Write runs.json"));
+  assert.match(step, /if: \$\{\{ !cancelled\(\) \}\}/);
+  assert.match(step, /RUN_API_TOKEN: \$\{\{ github\.token \}\}/);
+  assert.match(step, /GH_TOKEN="\$RUN_API_TOKEN" gh api "repos\/\$GITHUB_REPOSITORY\/actions\/runs/);
+});

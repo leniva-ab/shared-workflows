@@ -12,6 +12,9 @@ export function merge(existing, entry) {
   if (Number.isNaN(Date.parse(entry.run_started_at))) {
     throw new Error(`run_started_at must be RFC3339: ${JSON.stringify(entry.run_started_at)}`);
   }
+  if (typeof entry.workflow !== "string" || entry.workflow === "" || ["__proto__", "constructor", "prototype"].includes(entry.workflow)) {
+    throw new Error(`workflow must be a usable name: ${JSON.stringify(entry.workflow)}`);
+  }
   const { workflow, ...run } = entry;
   const workflows = { ...(existing?.workflows ?? {}) };
   const current = workflows[workflow];
