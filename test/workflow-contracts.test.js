@@ -61,3 +61,17 @@ test("org-config-apply seeds without an enterprise after a warning with the owne
   assert.match(seed, /needs\.add-repositories\.result == 'success' \|\| needs\.add-repositories\.result == 'skipped'/);
   assert.match(seed, /empty_repositories != '\[\]'/);
 });
+
+test("report records the last run per workflow on the status branch for the input owner", () => {
+  const text = read("report.yml");
+  assert.match(text, /owner:\n[^]*default: \$\{\{ github\.repository_owner \}\}/);
+  assert.match(text, /conclusion:\n[^]*required: true/);
+  assert.doesNotMatch(text, /leniva-ab\/platform-manifest/);
+  const step = text.slice(text.indexOf("Write runs.json"));
+  assert.match(step, /merge-runs\.mjs/);
+  assert.match(step, /branch: "status"/);
+  assert.match(step, /\?ref=status/);
+  assert.match(step, /HTTP 409/);
+  assert.match(text, /persist-credentials: false/);
+  assert.doesNotMatch(text, /schedule:/);
+});

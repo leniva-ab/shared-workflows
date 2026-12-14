@@ -10,4 +10,4 @@ lint:
 	  | sort -u | xargs node scripts/check-pins.mjs
 
 test:
-	node --test test/*.test.js
+	node --test test/*.test.js scripts/*.test.mjs

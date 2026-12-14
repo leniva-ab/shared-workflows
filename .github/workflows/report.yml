@@ -1,4 +1,4 @@
-# Publishes the caller's contract results to the status branch of platform-manifest.
+# Publishes the caller's contract results and last run per workflow to the status branch of platform-manifest.
 # Waits for broker: no token can be minted until the broker is live.
 name: report
 
@@ -9,6 +9,18 @@ on:
         description: Name of the artifact holding contract-results.json.
         type: string
         default: contract-results
+      owner:
+        description: Organization or user that owns platform-manifest.
+        type: string
+        default: ${{ github.repository_owner }}
+      workflow-name:
+        description: Workflow name recorded in runs.json.
+        type: string
+        default: ${{ github.workflow }}
+      conclusion:
+        description: Result of the run to record, one of success, failure, cancelled or skipped.
+        type: string
+        required: true
 
 permissions: {}
 
@@ -19,6 +31,17 @@ jobs:
       id-token: write
       actions: read
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ inputs.owner }}/shared-workflows
+          ref: main
+          path: .shared-workflows
+          persist-credentials: false
+      - id: node
+        run: echo "version=$(sed -n 's/^node = "\(.*\)"/\1/p' .shared-workflows/mise.toml)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ steps.node.outputs.version }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ inputs.results-artifact }}
@@ -33,9 +56,10 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.ibroker.outputs.token }}
           CALLER: ${{ github.event.repository.name }}
+          OWNER: ${{ inputs.owner }}
         run: |
           test -s results/contract-results.json
-          api="repos/leniva-ab/platform-manifest/contents/$CALLER/contract-results.json"
+          api="repos/$OWNER/platform-manifest/contents/$CALLER/contract-results.json"
           sha=""
           if existing="$(gh api "$api?ref=status" --jq .sha 2>&1)"; then
             sha="$existing"
@@ -48,3 +72,44 @@ jobs:
             --arg content "$(base64 -w0 results/contract-results.json)" \
             '{message: $msg, content: $content, branch: "status"} + (if $sha == "" then {} else {sha: $sha} end)' |
             gh api -X PUT "$api" --input - >/dev/null
+      - name: Write runs.json to the status branch
+        env:
+          GH_TOKEN: ${{ steps.ibroker.outputs.token }}
+          CALLER: ${{ github.event.repository.name }}
+          OWNER: ${{ inputs.owner }}
+          RUN_WORKFLOW: ${{ inputs.workflow-name }}
+          RUN_CONCLUSION: ${{ inputs.conclusion }}
+          RUN_SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          RUN_STARTED_AT="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" --jq .run_started_at)"
+          export RUN_STARTED_AT
+          api="repos/$OWNER/platform-manifest/contents/$CALLER/runs.json"
+          for attempt in 1 2; do
+            sha=""
+            : > current.json
+            if existing="$(gh api "$api?ref=status" 2>&1)"; then
+              sha="$(jq -r .sha <<<"$existing")"
+              jq -r .content <<<"$existing" | base64 -d > current.json
+            elif [[ "$existing" != *"HTTP 404"* ]]; then
+              echo "$existing" >&2
+              exit 1
+            fi
+            if [ -s current.json ]; then src=current.json; else src=-; fi
+            node .shared-workflows/scripts/merge-runs.mjs "$src" > merged.json
+            if [ -s current.json ] && [ "$(jq -cS . current.json)" = "$(jq -cS . merged.json)" ]; then
+              exit 0
+            fi
+            # The contents API reads the branch from the request body, not from ?ref.
+            if err="$(jq -n --arg msg "chore: last run of $RUN_WORKFLOW for $CALLER" --arg sha "$sha" \
+              --arg content "$(base64 -w0 merged.json)" \
+              '{message: $msg, content: $content, branch: "status"} + (if $sha == "" then {} else {sha: $sha} end)' |
+              gh api -X PUT "$api" --input - 2>&1 >/dev/null)"; then
+              exit 0
+            fi
+            if [[ "$err" != *"HTTP 409"* || "$attempt" = 2 ]]; then
+              echo "$err" >&2
+              exit 1
+            fi
+          done
