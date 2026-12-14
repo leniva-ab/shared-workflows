@@ -56,8 +56,8 @@ test("an older failure does not overwrite a newer failure", () => {
   assert.equal(out.environments.prod.last_failure_at, "2026-12-14T12:00:00Z");
 });
 
-test("a first failure with no known version records unknown", () => {
-  const out = merge(null, entry({ outcome: "failure", version: "" }));
+test("a first failure records unknown, never the unverified tag", () => {
+  const out = merge(null, entry({ outcome: "failure", version: "v-unverified" }));
   assert.equal(out.environments.prod.version, "unknown");
   assert.equal(out.environments.prod.last_failure_at, "2026-12-14T10:00:00Z");
 });

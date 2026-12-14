@@ -17,8 +17,9 @@ export function merge(existing, entry) {
   if (!rfc3339(entry.at)) {
     throw new Error(`at must be RFC3339: ${JSON.stringify(entry.at)}`);
   }
-  const version = entry.version || (entry.outcome === "failure" ? "unknown" : "");
-  if (version === "") {
+  // A failed deploy may have died before the image was verified, so its tag is never trusted as the deployed version.
+  const version = entry.outcome === "failure" ? "unknown" : entry.version;
+  if (!version) {
     throw new Error("version must not be empty for a successful deploy");
   }
   const { environment, ...rest } = entry;

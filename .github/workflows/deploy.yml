@@ -52,14 +52,16 @@ jobs:
       - id: started
         name: Validate the cloud input
         run: |
-          echo "started=true" >> "$GITHUB_OUTPUT"
           case "$CLOUD" in gcp|aws) ;; *) echo "cloud must be gcp or aws, got: $CLOUD" >&2; exit 1 ;; esac
+          echo "started=true" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - id: version
         name: Read the version to deploy
-        run: echo "version=$(jq -r '.tag // empty' "$WD/image.json" 2>/dev/null || true)" >> "$GITHUB_OUTPUT"
+        run: |
+          tag="$(jq -r '.tag // empty' "$WD/image.json" 2>/dev/null || true)"
+          if [[ "$tag" =~ ^[A-Za-z0-9._+-]{1,128}$ ]]; then echo "version=$tag" >> "$GITHUB_OUTPUT"; fi
       - name: Install mise
         run: |
           mkdir -p "$HOME/.local/bin"
