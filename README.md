@@ -9,7 +9,7 @@ action, pinned by commit SHA. Until the broker is live these workflows cannot mi
 |---|---|
 | `release-tag.yml` | Validates the version, tags the caller's commit and creates the release (role `release`). |
 | `pr-policy.yml` | Checks the PR title and commits (`scripts/pr-policy.mjs`) and posts the `pr-policy` check run (role `governance`). Dependabot and Renovate commits are exempt from sign-off, by bot user ID. |
-| `report.yml` | Writes the caller's `contract-results.json` and `runs.json` (last run per workflow; inputs `owner`, `workflow-name`, `conclusion`) to the `status` branch of `platform-manifest` (role `reporter`). The caller grants `id-token: write` and `actions: read`. |
+| `report.yml` | Writes the caller's `contract-results.json` and `runs.json` (last run per workflow; inputs `owner`, `workflow-name`, `conclusion`) to the `status` branch of `platform-manifest` (role `reporter`). The caller grants `id-token: write` and `actions: read`, calls report with `if: always()` and passes `conclusion: ${{ needs.<job>.result }}`, so cancelled and skipped runs are recorded. A `success` or `failure` run without the results artifact fails the job. |
 | `deploy.yml` | Verifies policy bundle and image attestations, authenticates to GCP or AWS with GitHub OIDC, then runs OpenTofu. |
 | `org-config-apply.yml` | Applies `org-config`, then seeds repositories that have no commits through `repo-templates`. |
 | `workflow-lint.yml` | Runs actionlint and the pin check on the caller's workflows. |

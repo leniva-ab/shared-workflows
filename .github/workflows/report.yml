@@ -32,24 +32,37 @@ jobs:
       actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: always()
         with:
           repository: ${{ inputs.owner }}/shared-workflows
           ref: main
           path: .shared-workflows
           persist-credentials: false
       - id: node
+        if: always()
         run: echo "version=$(sed -n 's/^node = "\(.*\)"/\1/p' .shared-workflows/mise.toml)" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: always()
         with:
           node-version: ${{ steps.node.outputs.version }}
       - id: artifact
-        # A cancelled or skipped caller has no results artifact; runs.json is still written.
+        # A cancelled or skipped caller has no results artifact; the guard below fails the job for the others.
+        if: always()
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ inputs.results-artifact }}
           path: results
+      - name: Fail on a missing results artifact
+        if: always() && steps.artifact.outcome == 'failure' && (inputs.conclusion == 'success' || inputs.conclusion == 'failure')
+        env:
+          ARTIFACT: ${{ inputs.results-artifact }}
+          CONCLUSION: ${{ inputs.conclusion }}
+        run: |
+          echo "::error::The $CONCLUSION run uploaded no artifact named $ARTIFACT."
+          exit 1
       - id: ibroker
+        if: always()
         uses: leniva-ab/identity-broker/action@a888dbfd05d661dca4717e9e3342e2a1d11ba072 # v0.1.0-alpha.1
         with:
           role: reporter
@@ -77,7 +90,7 @@ jobs:
             '{message: $msg, content: $content, branch: "status"} + (if $sha == "" then {} else {sha: $sha} end)' |
             gh api -X PUT "$api" --input - >/dev/null
       - name: Write runs.json to the status branch
-        if: ${{ !cancelled() }}
+        if: always()
         env:
           GH_TOKEN: ${{ steps.ibroker.outputs.token }}
           RUN_API_TOKEN: ${{ github.token }}

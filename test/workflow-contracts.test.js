@@ -81,7 +81,18 @@ test("report writes runs.json for a caller without a results artifact", () => {
   assert.match(text, /- id: artifact\n[^]*continue-on-error: true\n[^]*actions\/download-artifact/);
   assert.match(text, /Write contract-results\.json[^]*if: steps\.artifact\.outcome == 'success'/);
   const step = text.slice(text.indexOf("Write runs.json"));
-  assert.match(step, /if: \$\{\{ !cancelled\(\) \}\}/);
+  assert.match(step, /if: always\(\)\n/);
   assert.match(step, /RUN_API_TOKEN: \$\{\{ github\.token \}\}/);
   assert.match(step, /GH_TOKEN="\$RUN_API_TOKEN" gh api "repos\/\$GITHUB_REPOSITORY\/actions\/runs/);
+});
+
+test("report records cancelled runs and fails on a missing artifact for success or failure", () => {
+  const s = steps(read("report.yml"));
+  for (const id of ["node", "artifact", "ibroker"]) assert.match(s[id], /\n        if: always\(\)\n/, id);
+  const text = read("report.yml");
+  assert.match(text, /- uses: actions\/checkout@\S+ # v\S+\n        if: always\(\)/);
+  assert.match(text, /- uses: actions\/setup-node@\S+ # v\S+\n        if: always\(\)/);
+  const guard = text.slice(text.indexOf("Fail on a missing results artifact"), text.indexOf("- id: ibroker"));
+  assert.match(guard, /if: always\(\) && steps\.artifact\.outcome == 'failure' && \(inputs\.conclusion == 'success' \|\| inputs\.conclusion == 'failure'\)/);
+  assert.match(guard, /exit 1/);
 });
