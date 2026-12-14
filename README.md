@@ -34,7 +34,9 @@ the run, so the `leniva-ab-reader` App must be installed on all repositories, ne
 
 Before seeding, the `add-repositories` job adds each repository to be seeded to the org-admin App installation
 with an `installer` token. It reads the repository variables `IBROKER_ENTERPRISE` and
-`IBROKER_ORG_ADMIN_SLUG`; without the enterprise it fails and names the owner step.
+`IBROKER_ORG_ADMIN_SLUG`. Without the enterprise it only warns and names the repository to add; the seed job
+then fails until an owner admin adds it to the org-admin App installation. Rerun the seed job after that.
+Only repositories with `templates` are added: other repositories and other roles' installations are not.
 
 `scripts/check-pins.mjs` enforces the `uses:` rules: local paths, reusable workflows as
 `leniva-ab/<repo>/.github/workflows/...@main`, any other `leniva-ab/<repo>/...` by a 40-hex SHA, and
