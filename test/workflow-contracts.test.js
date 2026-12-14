@@ -38,3 +38,16 @@ test("org-config-apply probes templated repositories with a token scoped to them
   assert.match(s.empty, /GH_TOKEN: \$\{\{ steps\.reader\.outputs\.token \}\}/);
   assert.match(s.empty, /exit 1/);
 });
+
+test("org-config-apply adds new repositories to the org-admin installation before seeding", () => {
+  const text = read("org-config-apply.yml");
+  const job = text.slice(text.indexOf("  add-repositories:"), text.indexOf("  seed:"));
+  assert.match(text, /seed:\n    needs: \[apply, add-repositories\]/);
+  assert.match(job, /role: installer/);
+  assert.match(job, /"enterprise_organization_installation_repositories":"write"/);
+  assert.match(job, /app_slug == \$slug/);
+  assert.match(job, /repositories\/add/);
+  assert.match(job, /Add \$name to the org-admin App installation \(Settings > GitHub Apps > Configure\), then rerun the seed job\./);
+  assert.match(job, /id-token: write\n      contents: read/);
+  assert.doesNotMatch(job, /persist-credentials/);
+});

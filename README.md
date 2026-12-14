@@ -32,6 +32,10 @@ reads `terraform.tfvars` there automatically, so it needs no flag.
 with a `reader` token scoped to those entries. A repository the token does not cover answers 404, which fails
 the run, so the `leniva-ab-reader` App must be installed on all repositories, new ones included.
 
+Before seeding, the `add-repositories` job adds each repository to be seeded to the org-admin App installation
+with an `installer` token. It reads the repository variables `IBROKER_ENTERPRISE` and
+`IBROKER_ORG_ADMIN_SLUG`; without the enterprise it fails and names the owner step.
+
 `scripts/check-pins.mjs` enforces the `uses:` rules: local paths, reusable workflows as
 `leniva-ab/<repo>/.github/workflows/...@main`, any other `leniva-ab/<repo>/...` by a 40-hex SHA, and
 GitHub-owned actions by 40-hex SHA with a `# vX.Y.Z` comment.

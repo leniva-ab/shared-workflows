@@ -100,8 +100,55 @@ jobs:
           done <<<"$entries"
           echo "empty_repositories=$out" >> "$GITHUB_OUTPUT"
 
-  seed:
+  add-repositories:
     needs: apply
+    if: needs.apply.outputs.empty_repositories != '[]'
+    runs-on: ubuntu-latest
+    environment: org-config
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      ENTERPRISE: ${{ vars.IBROKER_ENTERPRISE }}
+      ORG_ADMIN_SLUG: ${{ vars.IBROKER_ORG_ADMIN_SLUG }}
+      REPOSITORIES: ${{ needs.apply.outputs.empty_repositories }}
+    steps:
+      - name: Require the enterprise
+        run: |
+          if [ -z "$ENTERPRISE" ]; then
+            while IFS= read -r name; do
+              echo "::error::Add $name to the org-admin App installation (Settings > GitHub Apps > Configure), then rerun the seed job."
+            done < <(jq -r '.[].name' <<<"$REPOSITORIES")
+            exit 1
+          fi
+          if [ -z "$ORG_ADMIN_SLUG" ]; then
+            echo "::error::Set the repository variable IBROKER_ORG_ADMIN_SLUG to the org-admin App slug."
+            exit 1
+          fi
+      # The pinned action must support role installer.
+      - id: installer
+        uses: leniva-ab/identity-broker/action@a888dbfd05d661dca4717e9e3342e2a1d11ba072 # v0.1.0-alpha.1
+        with:
+          role: installer
+          permissions: '{"enterprise_organization_installations":"read","enterprise_organization_installation_repositories":"write"}'
+      - name: Add the new repositories to the org-admin installation
+        env:
+          GH_TOKEN: ${{ steps.installer.outputs.token }}
+        run: |
+          base="enterprises/$ENTERPRISE/apps/organizations/$GITHUB_REPOSITORY_OWNER/installations"
+          id="$(gh api --paginate "$base" | jq -rs --arg slug "$ORG_ADMIN_SLUG" \
+            '[.[] | if type == "array" then .[] else (.installations // [])[] end] | map(select(.app_slug == $slug)) | .[0].id // empty')"
+          if [ -z "$id" ]; then
+            echo "::error::No installation of the App $ORG_ADMIN_SLUG in $GITHUB_REPOSITORY_OWNER."
+            exit 1
+          fi
+          while IFS= read -r name; do
+            jq -n --arg n "$name" '{repositories: [$n]}' | gh api -X PATCH "$base/$id/repositories/add" --input - >/dev/null
+            echo "Added $name to the org-admin installation."
+          done < <(jq -r '.[].name' <<<"$REPOSITORIES")
+
+  seed:
+    needs: [apply, add-repositories]
     if: needs.apply.outputs.empty_repositories != '[]'
     strategy:
       matrix:
