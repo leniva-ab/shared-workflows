@@ -124,3 +124,17 @@ test("deploy job reports whether it started and which version it deploys", () =>
   assert.match(s.started, /echo "started=true" >> "\$GITHUB_OUTPUT"/);
   assert.match(s.version, /\.tag \/\/ empty/);
 });
+
+test("deploy only exports a version that matches the tag guard", () => {
+  const s = steps(read("deploy.yml").split("\n  report-deploy:")[0]);
+  assert.match(s.version, /\^\[A-Za-z0-9\._\+-\]\{1,128\}\$/);
+  assert.equal((s.version.match(/echo "version=/g) ?? []).length, 1);
+  assert.match(s.version, /then echo "version=\$tag" >> "\$GITHUB_OUTPUT"; fi/);
+});
+
+test("deploy validates the cloud input before it marks the deploy as started", () => {
+  const s = steps(read("deploy.yml").split("\n  report-deploy:")[0]);
+  const check = s.started.indexOf('case "$CLOUD"');
+  const mark = s.started.indexOf('echo "started=true"');
+  assert.ok(check > 0 && mark > check, "started=true only after the validation");
+});
