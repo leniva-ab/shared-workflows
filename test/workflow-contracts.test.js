@@ -15,7 +15,7 @@ function steps(text) {
 }
 
 test("deploy reader token covers the policy repositories from bundles.json", () => {
-  const s = steps(read("deploy.yml"));
+  const s = steps(read("deploy.yml").split("\n  report-deploy:")[0]);
   assert.match(s["policy-repos"], /\.repo \| split\("\/"\)\[1\]/);
   assert.match(s.ibroker, /role: reader/);
   assert.match(s.ibroker, /repositories: \$\{\{ steps\.policy-repos\.outputs\.repositories \}\}/);
@@ -95,4 +95,32 @@ test("report records cancelled runs and fails on a missing artifact for success 
   const guard = text.slice(text.indexOf("Fail on a missing results artifact"), text.indexOf("- id: ibroker"));
   assert.match(guard, /if: always\(\) && steps\.artifact\.outcome == 'failure' && \(inputs\.conclusion == 'success' \|\| inputs\.conclusion == 'failure'\)/);
   assert.match(guard, /exit 1/);
+});
+
+test("deploy publishes the deployed version to the status branch for the input owner", () => {
+  const text = read("deploy.yml");
+  assert.match(text, /owner:\n[^]*default: \$\{\{ github\.repository_owner \}\}/);
+  assert.doesNotMatch(text, /leniva-ab\/platform-manifest/);
+  assert.doesNotMatch(text, /schedule:/);
+  const job = text.slice(text.indexOf("\n  report-deploy:"));
+  assert.match(job, /needs: deploy\n/);
+  assert.match(job, /if: always\(\) && needs\.deploy\.outputs\.started == 'true' && \(needs\.deploy\.result == 'success' \|\| needs\.deploy\.result == 'failure'\)/);
+  assert.match(job, /permissions:\n      id-token: write\n    steps:/);
+  assert.match(job, /role: reporter/);
+  assert.match(job, /repositories: platform-manifest/);
+  assert.match(job, /persist-credentials: false/);
+  assert.match(job, /merge-deploys\.mjs/);
+  assert.match(job, /branch: "status"/);
+  assert.match(job, /\?ref=status/);
+  assert.match(job, /HTTP 409/);
+  assert.match(job, /DEPLOY_OUTCOME: \$\{\{ needs\.deploy\.result \}\}/);
+  assert.doesNotMatch(job, /github\.token/);
+});
+
+test("deploy job reports whether it started and which version it deploys", () => {
+  const text = read("deploy.yml");
+  assert.match(text, /outputs:\n      started: \$\{\{ steps\.started\.outputs\.started \}\}\n      version: \$\{\{ steps\.version\.outputs\.version \}\}/);
+  const s = steps(text.split("\n  report-deploy:")[0]);
+  assert.match(s.started, /echo "started=true" >> "\$GITHUB_OUTPUT"/);
+  assert.match(s.version, /\.tag \/\/ empty/);
 });

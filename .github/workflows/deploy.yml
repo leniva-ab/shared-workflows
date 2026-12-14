@@ -7,6 +7,8 @@
 #   image.json    {"image": "ghcr.io/owner/ibroker", "digest": "sha256:<hex>", "tag": "v..."}
 # Writes each verified bundle to <working-directory>/policy-bundles/<owner_id>.tar.gz before tofu runs.
 # Caller variables: GCP_WORKLOAD_IDENTITY_PROVIDER and GCP_SERVICE_ACCOUNT, or AWS_ROLE_ARN and AWS_REGION.
+# The report-deploy job records the deployed image tag per environment in platform-manifest's status branch
+# (status/<repo>/deploys.json). It records nothing for a deploy that never started, such as a rejected approval.
 name: deploy
 
 on:
@@ -24,6 +26,10 @@ on:
         description: Directory with the OpenTofu configuration, bundles.json and image.json.
         type: string
         default: .
+      owner:
+        description: Organization or user that owns platform-manifest.
+        type: string
+        default: ${{ github.repository_owner }}
 
 permissions: {}
 
@@ -31,6 +37,9 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     environment: ${{ inputs.environment }}
+    outputs:
+      started: ${{ steps.started.outputs.started }}
+      version: ${{ steps.version.outputs.version }}
     permissions:
       id-token: write
       contents: read
@@ -40,12 +49,17 @@ jobs:
       WD: ${{ inputs.working-directory }}
       CLOUD: ${{ inputs.cloud }}
     steps:
-      - name: Validate the cloud input
+      - id: started
+        name: Validate the cloud input
         run: |
+          echo "started=true" >> "$GITHUB_OUTPUT"
           case "$CLOUD" in gcp|aws) ;; *) echo "cloud must be gcp or aws, got: $CLOUD" >&2; exit 1 ;; esac
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - id: version
+        name: Read the version to deploy
+        run: echo "version=$(jq -r '.tag // empty' "$WD/image.json" 2>/dev/null || true)" >> "$GITHUB_OUTPUT"
       - name: Install mise
         run: |
           mkdir -p "$HOME/.local/bin"
@@ -140,3 +154,70 @@ jobs:
         run: mise x -- tofu -chdir="$WD" plan -input=false -out="$RUNNER_TEMP/tfplan"
       - name: tofu apply
         run: mise x -- tofu -chdir="$WD" apply -input=false "$RUNNER_TEMP/tfplan"
+
+  report-deploy:
+    needs: deploy
+    # Success and failure only: a cancelled run or a deploy that never started (started is unset) records nothing.
+    if: always() && needs.deploy.outputs.started == 'true' && (needs.deploy.result == 'success' || needs.deploy.result == 'failure')
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ inputs.owner }}/shared-workflows
+          ref: main
+          path: .shared-workflows
+          persist-credentials: false
+      - id: node
+        run: echo "version=$(sed -n 's/^node = "\(.*\)"/\1/p' .shared-workflows/mise.toml)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ steps.node.outputs.version }}
+      - id: ibroker
+        uses: leniva-ab/identity-broker/action@a888dbfd05d661dca4717e9e3342e2a1d11ba072 # v0.1.0-alpha.1
+        with:
+          role: reporter
+          repositories: platform-manifest
+          permissions: '{"contents":"write"}'
+      - name: Write deploys.json to the status branch
+        env:
+          GH_TOKEN: ${{ steps.ibroker.outputs.token }}
+          CALLER: ${{ github.event.repository.name }}
+          OWNER: ${{ inputs.owner }}
+          DEPLOY_ENVIRONMENT: ${{ inputs.environment }}
+          DEPLOY_OUTCOME: ${{ needs.deploy.result }}
+          DEPLOY_VERSION: ${{ needs.deploy.outputs.version }}
+          DEPLOY_SHA: ${{ github.sha }}
+          DEPLOY_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          DEPLOY_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          export DEPLOY_AT
+          api="repos/$OWNER/platform-manifest/contents/$CALLER/deploys.json"
+          for attempt in 1 2; do
+            sha=""
+            : > current.json
+            if existing="$(gh api "$api?ref=status" 2>&1)"; then
+              sha="$(jq -r .sha <<<"$existing")"
+              jq -r .content <<<"$existing" | base64 -d > current.json
+            elif [[ "$existing" != *"HTTP 404"* ]]; then
+              echo "$existing" >&2
+              exit 1
+            fi
+            if [ -s current.json ]; then src=current.json; else src=-; fi
+            node .shared-workflows/scripts/merge-deploys.mjs "$src" > merged.json
+            if [ -s current.json ] && [ "$(jq -cS . current.json)" = "$(jq -cS . merged.json)" ]; then
+              exit 0
+            fi
+            # The contents API reads the branch from the request body, not from ?ref.
+            if err="$(jq -n --arg msg "chore: deployed version of $DEPLOY_ENVIRONMENT for $CALLER" --arg sha "$sha" \
+              --arg content "$(base64 < merged.json | tr -d '\n')" \
+              '{message: $msg, content: $content, branch: "status"} + (if $sha == "" then {} else {sha: $sha} end)' |
+              gh api -X PUT "$api" --input - 2>&1 >/dev/null)"; then
+              exit 0
+            fi
+            if [[ ("$err" != *"HTTP 409"* && "$err" != *"HTTP 422"*) || "$attempt" = 2 ]]; then
+              echo "$err" >&2
+              exit 1
+            fi
+          done
