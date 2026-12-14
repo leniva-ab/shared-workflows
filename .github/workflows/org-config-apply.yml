@@ -107,31 +107,31 @@ jobs:
     environment: org-config
     permissions:
       id-token: write
-      contents: read
     env:
       ENTERPRISE: ${{ vars.IBROKER_ENTERPRISE }}
       ORG_ADMIN_SLUG: ${{ vars.IBROKER_ORG_ADMIN_SLUG }}
       REPOSITORIES: ${{ needs.apply.outputs.empty_repositories }}
     steps:
-      - name: Require the enterprise
+      - name: Owner step without an enterprise
+        if: env.ENTERPRISE == ''
         run: |
-          if [ -z "$ENTERPRISE" ]; then
-            while IFS= read -r name; do
-              echo "::error::Add $name to the org-admin App installation (Settings > GitHub Apps > Configure), then rerun the seed job."
-            done < <(jq -r '.[].name' <<<"$REPOSITORIES")
-            exit 1
-          fi
-          if [ -z "$ORG_ADMIN_SLUG" ]; then
-            echo "::error::Set the repository variable IBROKER_ORG_ADMIN_SLUG to the org-admin App slug."
-            exit 1
-          fi
-      # The pinned action must support role installer.
+          while IFS= read -r name; do
+            echo "::warning::Add $name to the org-admin App installation (Settings > GitHub Apps > Configure); the seed job fails until you do. Then rerun the seed job."
+          done < <(jq -r '.[].name' <<<"$REPOSITORIES")
+      - name: Require the org-admin App slug
+        if: env.ENTERPRISE != '' && env.ORG_ADMIN_SLUG == ''
+        run: |
+          echo "::error::Set the repository variable IBROKER_ORG_ADMIN_SLUG to the org-admin App slug."
+          exit 1
+      # The deployed broker must include the installer exchange.
       - id: installer
+        if: env.ENTERPRISE != ''
         uses: leniva-ab/identity-broker/action@a888dbfd05d661dca4717e9e3342e2a1d11ba072 # v0.1.0-alpha.1
         with:
           role: installer
           permissions: '{"enterprise_organization_installations":"read","enterprise_organization_installation_repositories":"write"}'
       - name: Add the new repositories to the org-admin installation
+        if: env.ENTERPRISE != ''
         env:
           GH_TOKEN: ${{ steps.installer.outputs.token }}
         run: |
@@ -149,7 +149,7 @@ jobs:
 
   seed:
     needs: [apply, add-repositories]
-    if: needs.apply.outputs.empty_repositories != '[]'
+    if: ${{ !cancelled() && needs.apply.result == 'success' && needs.apply.outputs.empty_repositories != '[]' && (needs.add-repositories.result == 'success' || needs.add-repositories.result == 'skipped') }}
     strategy:
       matrix:
         include: ${{ fromJSON(needs.apply.outputs.empty_repositories) }}

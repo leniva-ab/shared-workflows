@@ -47,7 +47,17 @@ test("org-config-apply adds new repositories to the org-admin installation befor
   assert.match(job, /"enterprise_organization_installation_repositories":"write"/);
   assert.match(job, /app_slug == \$slug/);
   assert.match(job, /repositories\/add/);
-  assert.match(job, /Add \$name to the org-admin App installation \(Settings > GitHub Apps > Configure\), then rerun the seed job\./);
-  assert.match(job, /id-token: write\n      contents: read/);
-  assert.doesNotMatch(job, /persist-credentials/);
+  assert.match(job, /id-token: write\n    env:/);
+  assert.doesNotMatch(job, /contents: read/);
+});
+
+test("org-config-apply seeds without an enterprise after a warning with the owner step", () => {
+  const text = read("org-config-apply.yml");
+  const job = text.slice(text.indexOf("  add-repositories:"), text.indexOf("  seed:"));
+  const seed = text.slice(text.indexOf("  seed:"));
+  assert.match(job, /if: env\.ENTERPRISE == ''\n        run: \|\n[^]*::warning::Add \$name to the org-admin App installation[^]*the seed job fails until you do\. Then rerun the seed job\./);
+  assert.match(job, /id: installer\n        if: env\.ENTERPRISE != ''/);
+  assert.match(seed, /!cancelled\(\) && needs\.apply\.result == 'success'/);
+  assert.match(seed, /needs\.add-repositories\.result == 'success' \|\| needs\.add-repositories\.result == 'skipped'/);
+  assert.match(seed, /empty_repositories != '\[\]'/);
 });
